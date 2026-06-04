@@ -1,0 +1,51 @@
+# Environment
+.env
+.env.local
+
+# Data (large, gitignored per spec)
+service/data/*.csv
+service/data/*.pcap
+service/data/*.gz
+service/data/*.zip
+service/data/*.parquet
+service/data/cicids2017/
+service/data/cicids2018/
+service/data/unsw_nb15/
+service/data/hdfs/
+service/data/bgl/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+.ruff_cache/
+
+# Node
+node_modules/
+.next/
+.turbo/
+
+# Results (generated; checked in when frozen for paper)
+results/*.csv
+results/*.json
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docker volumes
+postgres_data/
+clickhouse_data/
+redis_data/
