@@ -5,7 +5,7 @@ pipeline. Output drift between the two variants is treated as a bug.
 from __future__ import annotations
 
 import enum
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -119,7 +119,7 @@ class ExecutionResult(BaseModel):
 # ── Top-level pipeline output (both variants must produce this) ──────────────
 
 class PipelineOutput(BaseModel):
-    run_id: UUID = Field(default_factory=uuid4)
+    run_id: str = Field(default_factory=lambda: str(uuid4()))
     pipeline: str                        # "monolith" or "multiagent"
     detections: list[Detection]
     incident: Incident | None = None
@@ -129,14 +129,14 @@ class PipelineOutput(BaseModel):
     total_input_tokens: int = 0
     total_output_tokens: int = 0
     latency_ms: float = 0.0
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 # ── LangGraph shared state ───────────────────────────────────────────────────
 
 class AgentState(BaseModel):
     """Typed state threaded through the LangGraph multi-agent pipeline."""
-    run_id: UUID = Field(default_factory=uuid4)
+    run_id: str = Field(default_factory=lambda: str(uuid4()))
     raw_events: list[NormalizedEvent] = Field(default_factory=list)
     enrichments: list[Enrichment] = Field(default_factory=list)
     detections: list[Detection] = Field(default_factory=list)
