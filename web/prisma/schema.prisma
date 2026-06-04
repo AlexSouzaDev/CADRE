@@ -1,0 +1,57 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Incident {
+  id             String           @id @default(uuid())
+  runId          String           @map("run_id")
+  pipeline       String           // "monolith" | "multiagent"
+  severity       String
+  narrative      String           @default("")
+  attackChain    Json             @default("[]") @map("attack_chain")
+  affectedHosts  Json             @default("[]") @map("affected_hosts")
+  timeStart      DateTime         @map("time_start")
+  timeEnd        DateTime         @map("time_end")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  proposedActions ProposedAction[]
+
+  @@map("incidents")
+}
+
+model ProposedAction {
+  id          String    @id @default(uuid())
+  incidentId  String    @map("incident_id")
+  actionType  String    @map("action_type")
+  target      String
+  rationale   String    @default("")
+  // Status is the approval gate: only "approved" rows are executed.
+  // This column is indexed for fast gate queries.
+  status      String    @default("pending")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  reviewedAt  DateTime? @map("reviewed_at")
+  reviewedBy  String?   @map("reviewed_by")
+  incident    Incident  @relation(fields: [incidentId], references: [id])
+
+  @@index([status])
+  @@map("proposed_actions")
+}
+
+model RunLog {
+  id               String   @id @default(uuid())
+  runId            String   @map("run_id")
+  agentName        String   @map("agent_name")
+  model            String
+  promptTokens     Int      @default(0) @map("prompt_tokens")
+  completionTokens Int      @default(0) @map("completion_tokens")
+  latencyMs        Float    @default(0) @map("latency_ms")
+  createdAt        DateTime @default(now()) @map("created_at")
+  payload          Json?
+
+  @@index([runId])
+  @@map("run_logs")
+}
