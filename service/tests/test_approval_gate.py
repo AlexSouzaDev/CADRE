@@ -12,17 +12,19 @@ These tests verify the SAFETY CONTRACT:
 """
 from __future__ import annotations
 
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
 
-from app.schemas import ActionType, ApprovalStatus, ProposedAction
 from app.sandbox.executor import (
     ApprovalGateViolation,
+    InMemoryApprovalStore,
+    execute_action_by_id,
     execute_approved,
     execute_approved_batch,
 )
+from app.schemas import ActionType, ApprovalStatus, ProposedAction
 
 
 def _make_action(status: ApprovalStatus, action_type=ActionType.BLOCK_IP) -> ProposedAction:
@@ -101,6 +103,44 @@ def test_isolate_host_targets_correct_endpoint():
         execute_approved(action, run_id="test")
         call_url = mock_post.call_args[0][0]
         assert call_url.endswith("/isolate_host")
+
+
+# ── Store layer: status is read from the store, not the caller ───────────────
+
+def test_store_layer_refuses_when_stored_status_pending():
+    """
+    Even if a caller holds an in-memory 'approved' copy, the store layer reads
+    the persisted status (pending) and refuses — the bypass is closed.
+    """
+    action = _make_action(ApprovalStatus.PENDING)
+    store = InMemoryApprovalStore()
+    store.put(action)
+
+    with patch("app.sandbox.executor.httpx.post") as mock_post:
+        with pytest.raises(ApprovalGateViolation):
+            execute_action_by_id(action.action_id, store, run_id="test")
+        mock_post.assert_not_called()
+
+
+def test_store_layer_executes_when_stored_status_approved():
+    action = _make_action(ApprovalStatus.APPROVED)
+    store = InMemoryApprovalStore()
+    store.put(action)
+
+    mock_resp = MagicMock()
+    mock_resp.json.return_value = {"success": True}
+    mock_resp.raise_for_status.return_value = None
+
+    with patch("app.sandbox.executor.httpx.post", return_value=mock_resp) as mock_post:
+        result = execute_action_by_id(action.action_id, store, run_id="test")
+        mock_post.assert_called_once()
+        assert result.success is True
+
+
+def test_store_layer_unknown_action_raises():
+    store = InMemoryApprovalStore()
+    with pytest.raises(ApprovalGateViolation):
+        execute_action_by_id(uuid4(), store, run_id="test")
 
 
 # ── Batch executor ────────────────────────────────────────────────────────────

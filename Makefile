@@ -21,6 +21,9 @@ reproduce-mock: ## Regenerate results using mock pipelines (CI-safe, no API key 
 		--mock
 	@echo "==> Results written to results/"
 
+populate-paper: ## Render docs/paper/paper.generated.md from results/summary.json
+	cd service && python -m app.eval.populate_paper
+
 # ── Tests ─────────────────────────────────────────────────────────────────────
 
 test: ## Run full test suite
@@ -48,6 +51,9 @@ install: ## Install service dependencies
 install-dev: ## Install service + dev dependencies
 	cd service && pip install -e ".[dev]"
 
+install-locked: ## Install exact pinned versions from the lockfile (reproducible)
+	cd service && pip install -r requirements.lock && pip install -e . --no-deps
+
 # ── Infrastructure ────────────────────────────────────────────────────────────
 
 up: ## Start all Docker services
@@ -64,8 +70,11 @@ logs: ## Tail service logs
 download-info: ## Show dataset download instructions
 	cd service && python -m app.data.download info all
 
-verify-data: ## Verify downloaded datasets
+verify-data: ## Verify downloaded datasets against recorded checksums
 	cd service && python -m app.data.download verify all
+
+record-data: ## Record SHA256 checksums for downloaded datasets (run once after download)
+	cd service && python -m app.data.download record all
 
 # ── Cleanup ───────────────────────────────────────────────────────────────────
 

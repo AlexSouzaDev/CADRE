@@ -5,12 +5,11 @@ pipeline. Output drift between the two variants is treated as a bug.
 from __future__ import annotations
 
 import enum
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
-
 
 # ── Normalized event (ECS-inspired) ─────────────────────────────────────────
 
@@ -129,7 +128,7 @@ class PipelineOutput(BaseModel):
     total_input_tokens: int = 0
     total_output_tokens: int = 0
     latency_ms: float = 0.0
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 # ── LangGraph shared state ───────────────────────────────────────────────────

@@ -10,21 +10,21 @@ Verifies:
 from __future__ import annotations
 
 import math
-import pytest
 
 from app.eval.metrics import (
-    compute_detection_metrics,
-    compute_correlation_metrics,
-    wilcoxon_signed_rank,
-    cohens_d,
-    aggregate_runs,
-    jaccard_similarity,
-    RunMetrics,
-    DetectionMetrics,
     CorrelationMetrics,
     CostMetrics,
+    DetectionMetrics,
+    RunMetrics,
+    aggregate_runs,
+    cohens_d,
+    compute_correlation_metrics,
+    compute_detection_metrics,
+    compute_response_metrics,
+    jaccard_similarity,
+    score_action_appropriateness,
+    wilcoxon_signed_rank,
 )
-
 
 # ── Detection metrics ─────────────────────────────────────────────────────────
 
@@ -104,6 +104,59 @@ def test_correlation_metrics_wrong_chain():
         ["Reconnaissance", "Credential Access"],
     )
     assert m.chain_accuracy == 0.0
+
+
+# ── Response appropriateness ──────────────────────────────────────────────────
+
+def test_response_correct_target_proportionate_scores_3():
+    s = score_action_appropriateness(
+        "1.2.3.4", malicious_targets={"1.2.3.4"}, involved_targets={"1.2.3.4", "10.0.0.5"},
+        severity="high",
+    )
+    assert s == 3
+
+
+def test_response_correct_target_low_severity_overreacts():
+    s = score_action_appropriateness(
+        "1.2.3.4", malicious_targets={"1.2.3.4"}, involved_targets={"1.2.3.4"},
+        severity="info",
+    )
+    assert s == 1
+
+
+def test_response_wrong_target_scores_0():
+    s = score_action_appropriateness(
+        "9.9.9.9", malicious_targets={"1.2.3.4"}, involved_targets={"1.2.3.4"},
+        severity="high",
+    )
+    assert s == 0
+
+
+def test_response_metrics_under_reaction_when_attack_unhandled():
+    m = compute_response_metrics(
+        action_targets=[], malicious_targets={"1.2.3.4"}, involved_targets={"1.2.3.4"},
+        severity="high", attack_present=True,
+    )
+    assert m.applicable is True
+    assert m.mean_appropriateness == 0.0
+
+
+def test_response_metrics_benign_no_action_not_applicable():
+    m = compute_response_metrics(
+        action_targets=[], malicious_targets=set(), involved_targets={"10.0.0.5"},
+        severity="info", attack_present=False,
+    )
+    assert m.applicable is False
+
+
+def test_response_metrics_mean_over_actions():
+    m = compute_response_metrics(
+        action_targets=["1.2.3.4", "9.9.9.9"],   # one correct (3), one wrong (0)
+        malicious_targets={"1.2.3.4"}, involved_targets={"1.2.3.4"},
+        severity="high", attack_present=True,
+    )
+    assert m.n_actions == 2
+    assert math.isclose(m.mean_appropriateness, 1.5)
 
 
 # ── Statistical tests ─────────────────────────────────────────────────────────

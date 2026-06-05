@@ -9,10 +9,7 @@ Usage:
 from __future__ import annotations
 
 import asyncio
-import json
-import time
 from pathlib import Path
-from typing import Optional
 from uuid import UUID
 
 import redis.asyncio as aioredis
@@ -20,7 +17,7 @@ import typer
 
 from app.config import get_settings
 from app.db.clickhouse import insert_events
-from app.ingestion.normalize import READERS, read_cicids2017, read_unsw_nb15
+from app.ingestion.normalize import READERS
 from app.schemas import NormalizedEvent
 
 settings = get_settings()
@@ -133,7 +130,7 @@ app_cli = typer.Typer(help="Replay dataset events onto Redis stream.")
 def run(
     dataset: str = typer.Option("cicids2017", help="Dataset name"),
     rate: int = typer.Option(100, help="Events per second"),
-    limit: Optional[int] = typer.Option(None, help="Max events (None = all)"),
+    limit: int | None = typer.Option(None, help="Max events (None = all)"),
     clickhouse: bool = typer.Option(False, "--clickhouse/--no-clickhouse", help="Persist to ClickHouse"),
 ) -> None:
     """Stream a dataset onto the Redis event bus."""

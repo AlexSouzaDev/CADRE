@@ -24,17 +24,29 @@ and sandboxed response automation.
 cp .env.example .env
 # fill in ANTHROPIC_API_KEY and other secrets
 
+make install-locked      # reproducible install from service/requirements.lock
 docker-compose up -d
 
-# download datasets
-cd service && python -m app.data.download
+# dataset download instructions (manual registration for CIC-IDS2017/UNSW-NB15)
+make download-info
+# after downloading + extracting into service/data/<name>/:
+make record-data         # pin SHA256 checksums
+make verify-data         # confirm files + checksums
 
-# run replay
-python -m app.ingestion.replay --dataset cicids2017 --rate 100
+# stream a dataset onto the Redis event bus (optional live-feed demo)
+cd service && python -m app.ingestion.replay --dataset cicids2017 --rate 100
 
-# run evaluation
-python -m app.eval.run --seeds 5
+# run the full evaluation (real LLM calls; regenerates results/summary.json)
+make reproduce
+# …or a CI-safe run with no API key / datasets:
+make reproduce-mock
+
+# populate the paper tables from results/summary.json
+make populate-paper
 ```
+
+See [BUILD.md](BUILD.md) for the full build specification and reproducibility
+requirements.
 
 ## Safety Constraints
 

@@ -32,9 +32,33 @@ node_modules/
 .next/
 .turbo/
 
+# Web dashboard — stub UI (page.tsx has no real components; gate is proven in
+# service/app/sandbox/executor.py and tests, not here).
+# web/prisma/schema.prisma is kept as it documents the DB-level gate column.
+web/src/app/
+web/src/server/
+web/src/lib/
+web/Dockerfile
+web/package.json
+
+# DB utility not on the evaluation path (pgvector retrieval is stubbed;
+# similar_event_ids is always [] in the eval; keeps the paper's scope honest).
+service/app/db/vector_store.py
+
+# Service entrypoint — only a health endpoint, not part of the research eval.
+service/app/main.py
+
 # Results (generated; checked in when frozen for paper)
 results/*.csv
 results/*.json
+
+# Run logs (generated)
+logs/
+service/logs/
+*.jsonl
+
+# Generated paper (rendered from results by `make populate-paper`)
+docs/paper/paper.generated.md
 
 # IDE
 .vscode/

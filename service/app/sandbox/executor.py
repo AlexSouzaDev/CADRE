@@ -1,19 +1,28 @@
 """
 Sandboxed executor with non-bypassable approval gate.
 
-SAFETY CONTRACT (enforced in code, not config):
-  - The executor ONLY processes actions with status = 'approved'.
-  - There is NO flag, environment variable, or code path that skips this check.
-  - The check is performed inside execute_approved() itself, not by callers.
-  - A test in tests/test_approval_gate.py proves unapproved actions never
-    reach the sandbox.
+SAFETY CONTRACT (enforced in code, not config) — two independent layers:
 
-To approve actions, the human operator must use the web dashboard (tRPC).
-Direct writes to the DB (status != 'approved') are caught by the gate.
+  1. STORE LAYER (`execute_action_by_id`): the executor reads the action's
+     status from the approval store of record (Postgres) itself. A caller
+     cannot bypass the gate by constructing or holding an already-"approved"
+     object, because the executor re-loads the action by ID from the store and
+     ignores any caller-supplied status.
+
+  2. OBJECT LAYER (`execute_approved`): an unconditional `status == 'approved'`
+     check inside the function that actually calls the sandbox. There is NO
+     flag, environment variable, or code path that skips it.
+
+  - A test in tests/test_approval_gate.py proves unapproved actions never reach
+    the sandbox at either layer.
+
+To approve actions, the human operator uses the web dashboard (tRPC), which
+sets `status = 'approved'` in Postgres. The executor then reads that row.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from typing import Protocol
 from uuid import UUID
 
 import httpx
@@ -27,6 +36,56 @@ settings = get_settings()
 
 class ApprovalGateViolation(Exception):
     """Raised when an attempt is made to execute a non-approved action."""
+
+
+class ApprovalStore(Protocol):
+    """Source of truth for an action's current approval status.
+
+    The production implementation is Postgres-backed (`PostgresApprovalStore`
+    in app/db/postgres.py); `InMemoryApprovalStore` is used for tests/dev.
+    """
+
+    def get_action(self, action_id: UUID) -> ProposedAction | None: ...
+
+
+class InMemoryApprovalStore:
+    """Dict-backed approval store for tests and local development."""
+
+    def __init__(self, actions: dict[UUID, ProposedAction] | None = None) -> None:
+        self._actions = actions or {}
+
+    def put(self, action: ProposedAction) -> None:
+        self._actions[action.action_id] = action
+
+    def set_status(self, action_id: UUID, status: ApprovalStatus) -> None:
+        self._actions[action_id].status = status
+
+    def get_action(self, action_id: UUID) -> ProposedAction | None:
+        return self._actions.get(action_id)
+
+
+def execute_action_by_id(
+    action_id: UUID,
+    store: ApprovalStore,
+    run_id: str,
+) -> ExecutionResult:
+    """
+    Load an action from the approval store of record and execute it.
+
+    The approval status is read HERE, from the store — not taken from any
+    caller-held object. This is the gate's store layer: it closes the bypass
+    where a caller fabricates an 'approved' ProposedAction in memory.
+
+    Raises:
+        ApprovalGateViolation: if the action is unknown to the store, or its
+        stored status is not APPROVED (re-checked by execute_approved).
+    """
+    action = store.get_action(action_id)
+    if action is None:
+        raise ApprovalGateViolation(
+            f"Action {action_id} not found in approval store. Execution refused."
+        )
+    return execute_approved(action, run_id)
 
 
 def _sandbox_url(action_type: ActionType) -> str:
@@ -93,7 +152,7 @@ def execute_approved(
         action_id=action.action_id,
         success=success,
         sandbox_response=sandbox_response,
-        executed_at=datetime.now(timezone.utc),
+        executed_at=datetime.now(UTC),
     )
 
     log_event(run_id, "executor_complete", {

@@ -1,9 +1,8 @@
 """ClickHouse client — raw event storage."""
 from __future__ import annotations
 
-from datetime import datetime
+from collections.abc import Iterable
 from functools import lru_cache
-from typing import Iterable
 
 from clickhouse_driver import Client
 

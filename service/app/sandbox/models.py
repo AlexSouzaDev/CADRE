@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 
 @dataclass
@@ -43,7 +43,7 @@ class SandboxNetwork:
             "action_type": action_type,
             "target": target,
             "result": result,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
         })
 
     def isolate_host(self, target: str) -> dict:
@@ -58,7 +58,7 @@ class SandboxNetwork:
             self._log("isolate_host", target, "not_found")
             return {"success": False, "reason": f"Host '{target}' not found in sandbox"}
         host.isolated = True
-        host.isolated_at = datetime.now(timezone.utc)
+        host.isolated_at = datetime.now(UTC)
         self._log("isolate_host", target, "isolated")
         return {"success": True, "host": host.hostname, "isolated": True}
 
@@ -68,7 +68,7 @@ class SandboxNetwork:
         return {"success": True, "ip": target, "blocked": True}
 
     def disable_account(self, target: str) -> dict:
-        self.directory.disabled_accounts[target] = datetime.now(timezone.utc)
+        self.directory.disabled_accounts[target] = datetime.now(UTC)
         self._log("disable_account", target, "disabled")
         return {"success": True, "account": target, "disabled": True}
 

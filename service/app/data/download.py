@@ -12,12 +12,27 @@ Do NOT commit the data files.
 from __future__ import annotations
 
 import hashlib
-import sys
+import json
 from pathlib import Path
 
 import typer
 
 DATA_DIR = Path(__file__).parent.parent.parent / "data"
+
+# Checksums are recorded here (programmatically, via `record`) after the first
+# download, rather than hand-edited. `verify` compares against this file. This
+# keeps the dataset version pinned for reproducibility without committing data.
+CHECKSUMS_FILE = Path(__file__).parent / "checksums.json"
+
+
+def _load_checksums() -> dict[str, dict[str, str]]:
+    if CHECKSUMS_FILE.exists():
+        return json.loads(CHECKSUMS_FILE.read_text())
+    return {}
+
+
+def _save_checksums(checksums: dict[str, dict[str, str]]) -> None:
+    CHECKSUMS_FILE.write_text(json.dumps(checksums, indent=2, sort_keys=True) + "\n")
 
 # ── Dataset registry ─────────────────────────────────────────────────────────
 # Each entry documents the download source and license.
@@ -118,15 +133,16 @@ def info(dataset: str = typer.Argument("all")) -> None:
         typer.echo(f"  {name.upper()} — {d['description']}")
         typer.echo(f"  License : {d['license']}")
         typer.echo(f"  URL     : {d['url']}")
-        typer.echo(f"\n  Instructions:\n")
+        typer.echo("\n  Instructions:\n")
         for line in d["instructions"].split("\n"):
             typer.echo(f"    {line}")
 
 
 @app_cli.command()
 def verify(dataset: str = typer.Argument("all")) -> None:
-    """Check that expected dataset files exist under service/data/."""
+    """Check expected dataset files exist and match recorded SHA256 checksums."""
     targets = list(DATASETS.keys()) if dataset == "all" else [dataset]
+    recorded = _load_checksums()
     ok = True
     for name in targets:
         if name not in DATASETS:
@@ -134,21 +150,50 @@ def verify(dataset: str = typer.Argument("all")) -> None:
             raise typer.Exit(1)
         d = DATASETS[name]
         dataset_dir = DATA_DIR / name
+        ds_checksums = recorded.get(name, {})
         typer.echo(f"\n[{name}] checking {dataset_dir}")
         for fname in d["expected_files"]:
             path = dataset_dir / fname
             if path.exists():
                 sha = _sha256(path)
-                expected = d["sha256"].get(fname, "")
-                match = "OK" if (not expected or sha == expected) else "CHECKSUM MISMATCH"
-                typer.echo(f"  ✓ {fname}  sha256:{sha[:12]}  {match}")
+                expected = ds_checksums.get(fname, "")
+                if not expected:
+                    status = "NOT RECORDED (run `record`)"
+                elif sha == expected:
+                    status = "OK"
+                else:
+                    status = "CHECKSUM MISMATCH"
+                    ok = False
+                typer.echo(f"  ✓ {fname}  sha256:{sha[:12]}  {status}")
             else:
                 typer.echo(f"  ✗ MISSING: {fname}")
                 ok = False
     if not ok:
-        typer.echo("\nSome files are missing. Run: python -m app.data.download info <name>")
+        typer.echo("\nVerification failed (missing files or checksum mismatch).")
         raise typer.Exit(1)
-    typer.echo("\nAll expected files present.")
+    typer.echo("\nAll expected files present and checksums match.")
+
+
+@app_cli.command()
+def record(dataset: str = typer.Argument("all")) -> None:
+    """Record SHA256 checksums for present dataset files into checksums.json."""
+    targets = list(DATASETS.keys()) if dataset == "all" else [dataset]
+    recorded = _load_checksums()
+    for name in targets:
+        if name not in DATASETS:
+            typer.echo(f"Unknown dataset: {name}")
+            raise typer.Exit(1)
+        dataset_dir = DATA_DIR / name
+        ds = recorded.setdefault(name, {})
+        for fname in DATASETS[name]["expected_files"]:
+            path = dataset_dir / fname
+            if path.exists():
+                ds[fname] = _sha256(path)
+                typer.echo(f"  recorded {name}/{fname}: {ds[fname][:12]}…")
+            else:
+                typer.echo(f"  skip (missing): {name}/{fname}")
+    _save_checksums(recorded)
+    typer.echo(f"\nChecksums written to {CHECKSUMS_FILE}")
 
 
 if __name__ == "__main__":

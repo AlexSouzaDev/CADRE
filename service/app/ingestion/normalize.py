@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import csv
 import re
-from datetime import datetime, timezone
+from collections.abc import Generator
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Generator
 
 from app.schemas import NormalizedEvent
 
@@ -27,11 +27,11 @@ def _parse_dt(s: str, fmts: list[str]) -> datetime:
     s = s.strip()
     for fmt in fmts:
         try:
-            return datetime.strptime(s, fmt).replace(tzinfo=timezone.utc)
+            return datetime.strptime(s, fmt).replace(tzinfo=UTC)
         except ValueError:
             continue
     # fallback: epoch 0
-    return datetime.fromtimestamp(0, tz=timezone.utc)
+    return datetime.fromtimestamp(0, tz=UTC)
 
 
 def _safe_int(s: str) -> int | None:
@@ -128,9 +128,9 @@ def read_unsw_nb15(path: Path) -> Generator[NormalizedEvent, None, None]:
 
             ts_raw = row.get("stime", row.get("Stime", "0"))
             try:
-                ts = datetime.fromtimestamp(float(ts_raw), tz=timezone.utc)
+                ts = datetime.fromtimestamp(float(ts_raw), tz=UTC)
             except (ValueError, OSError):
-                ts = datetime.fromtimestamp(0, tz=timezone.utc)
+                ts = datetime.fromtimestamp(0, tz=UTC)
 
             label_raw = row.get("attack_cat", row.get("Attack_cat", "normal")).lower().strip()
             label = UNSW_NB15_LABEL_MAP.get(label_raw, label_raw)
@@ -175,9 +175,9 @@ def read_hdfs(log_path: Path, label_path: Path | None = None) -> Generator[Norma
                 continue
             ts_raw, level, msg = m.groups()
             try:
-                ts = datetime.strptime(ts_raw, "%y%m%d %H%M%S").replace(tzinfo=timezone.utc)
+                ts = datetime.strptime(ts_raw, "%y%m%d %H%M%S").replace(tzinfo=UTC)
             except ValueError:
-                ts = datetime.fromtimestamp(0, tz=timezone.utc)
+                ts = datetime.fromtimestamp(0, tz=UTC)
 
             block_id_m = re.search(r"blk_[-\d]+", msg)
             block_id = block_id_m.group(0) if block_id_m else ""

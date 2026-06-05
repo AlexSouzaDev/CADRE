@@ -1,11 +1,11 @@
 # Multi-Agent Decomposition for SIEM Threat Detection and Response Automation
 
-**Authors:** [Author Name]  
-**Version:** DRAFT — numbers populated from `results/summary.json`  
+**Authors:** Alexandre DeSouza  
+**Version:** DRAFT — numbers populated from `results/summary.json` via `make populate-paper`  
 **Model:** `claude-opus-4-8` (pinned in `service/app/config.py`)  
 **Datasets:** CIC-IDS2017, UNSW-NB15  
 **Seeds:** 5  
-**Code:** [github repo link]
+**Code:** https://github.com/alexsouzadev/CADRE
 
 ---
 
@@ -27,7 +27,7 @@ after running `make reproduce`]**
 
 Security Information and Event Management (SIEM) systems generate large volumes of
 alerts that require rapid triage, correlation, and response. Recent work has explored
-LLMs as autonomous SOC analysts [CITE], but no prior study has systematically
+LLMs as autonomous SOC analysts (§2), but no prior study has systematically
 compared monolithic versus multi-agent LLM architectures on the full detection-to-
 response pipeline with rigorous statistical evaluation.
 
@@ -43,10 +43,19 @@ differences.
 
 ## 2. Related Work
 
-- **SIEM and alert correlation:** [Cite NLP-based alert correlation approaches]
-- **LLM agents for security:** [Cite autonomous pen-testing, vulnerability analysis]
-- **Multi-agent systems:** [Cite LangGraph, AutoGen, multi-agent coordination]
-- **Network intrusion datasets:** [CIC-IDS2017, UNSW-NB15 papers]
+- **Network intrusion datasets.** CIC-IDS2017 [1] and UNSW-NB15 [2] are widely
+  used labeled flow datasets for evaluating intrusion-detection systems; loghub
+  [3] provides system-log corpora for sequence anomaly detection.
+- **SIEM and alert correlation.** Classical alert-correlation work groups
+  low-level alerts into multi-stage attack scenarios; we adopt the
+  episode/incident framing for our correlation metric (§5.2).
+- **LLM agents for security.** Recent work applies LLMs to autonomous
+  penetration testing, vulnerability analysis, and SOC triage; we contribute a
+  controlled monolithic-vs-multi-agent comparison on the full detect→respond
+  pipeline with paired significance testing.
+- **Multi-agent orchestration.** We build the treatment on LangGraph [4], a
+  graph-based orchestration framework for stateful multi-actor LLM applications,
+  using Anthropic's Claude models [5].
 
 ---
 
@@ -149,7 +158,15 @@ See `docs/00-research-protocol.md` §4 for full definitions.
 | Incident Jaccard | [JAC_MONO] | [JAC_MULTI] | [P_JAC] | [D_JAC] |
 | Chain Accuracy | [CHAIN_MONO] | [CHAIN_MULTI] | — | — |
 
-### 6.3 Cost
+### 6.3 Response Appropriateness
+
+Rubric-scored 0–3 (protocol §4); higher is better.
+
+| Metric | Monolith | Multi-Agent | p-value | Cohen's d |
+|---|---|---|---|---|
+| Appropriateness (0–3) | [APPROP_MONO] | [APPROP_MULTI] | [P_APPROP] | [D_APPROP] |
+
+### 6.4 Cost
 
 | Metric | Monolith | Multi-Agent | Ratio |
 |---|---|---|---|
@@ -241,6 +258,8 @@ Frozen configuration:
 [3] He, S., Zhu, J., He, P., & Lyu, M. R. (2020). Loghub: A large collection of
     system log datasets for AI-driven log analytics. arXiv:2008.06448.
 
-[4] [LangGraph citation]
+[4] LangChain, Inc. (2024). LangGraph: Building stateful, multi-actor
+    applications with LLMs. https://langchain-ai.github.io/langgraph/
 
-[5] [Anthropic / Claude citation]
+[5] Anthropic (2025). The Claude model family (Claude Opus 4.8).
+    https://www.anthropic.com/claude

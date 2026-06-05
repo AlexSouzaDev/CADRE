@@ -40,7 +40,7 @@ multiagent-siem/
 │   └── app/
 │       ├── main.py                 # FastAPI app entry
 │       ├── config.py               # CLAUDE_MODEL pin + all settings
-│       ├── ml/                     # Isolation Forest, autoencoder
+│       ├── ml/                     # Isolation Forest anomaly scoring
 │       ├── agents/                 # LangGraph graphs (monolith + multi-agent)
 │       ├── ingestion/              # dataset readers + replay harness
 │       ├── eval/                   # evaluation harness
@@ -60,7 +60,7 @@ multiagent-siem/
 | Queue / Event Bus | Redis + BullMQ (web) / arq (service) | Replay harness; async job processing |
 | Relational + Semantic | PostgreSQL + pgvector | Incidents, approvals, run logs; embedding-based event retrieval |
 | High-Volume Events | ClickHouse | Columnar storage for replay and aggregation of raw event streams |
-| ML Models | scikit-learn (Isolation Forest), PyTorch (autoencoder) | Anomaly scoring alongside LLM detection |
+| ML Models | scikit-learn (Isolation Forest) | Unsupervised anomaly scoring alongside Sigma rules + LLM detection |
 | Sandbox | FastAPI mock endpoints | Stateful mock network for sandboxed execution |
 | Containerization | Docker Compose | Reproducible local environment |
 
@@ -147,17 +147,24 @@ class AgentState(TypedDict):
 
 ## 6. Approval Gate Design
 
-The approval gate is a database-enforced, non-bypassable check:
+The approval gate is a database-enforced, non-bypassable check with two
+independent enforcement layers:
 
 1. Response Planner writes `ProposedAction` rows with `status = 'pending'`.
-2. Web dashboard queries pending rows and presents them to the human operator.
-3. Human approves or rejects via the tRPC API, which sets `status = 'approved'`
-   or `'rejected'`.
-4. Executor queries `WHERE status = 'approved'` — it never reads pending rows.
-5. There is no config flag, env var, or code path that skips step 4's filter.
+2. Web dashboard (`approvalsRouter.listPending`) queries pending rows and
+   presents them to the human operator.
+3. Human approves or rejects via the tRPC API (`approvalsRouter.approve` /
+   `reject`), which sets `status = 'approved'` or `'rejected'` in Postgres.
+4. **Store layer** — `executor.execute_action_by_id()` re-loads the action by
+   ID from Postgres (`postgres.fetch_proposed_action`) and reads the *persisted*
+   status. A caller cannot bypass the gate with an in-memory "approved" object.
+5. **Object layer** — `executor.execute_approved()` performs an unconditional
+   `status == 'approved'` check immediately before the sandbox call.
+6. There is no config flag, env var, or code path that skips either layer.
 
-A test in the integration suite verifies that rows with `status != 'approved'`
-never result in sandbox calls.
+`tests/test_approval_gate.py` verifies both layers: a row whose persisted status
+is not `approved` never results in a sandbox call, even if a caller holds an
+approved copy of the object.
 
 ---
 

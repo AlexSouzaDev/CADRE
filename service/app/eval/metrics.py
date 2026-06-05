@@ -27,6 +27,13 @@ class CorrelationMetrics:
 
 
 @dataclass
+class ResponseMetrics:
+    mean_appropriateness: float   # 0..3 rubric score, mean over proposed actions
+    n_actions: int
+    applicable: bool = True       # False when there is nothing to score (benign, no action)
+
+
+@dataclass
 class CostMetrics:
     mean_input_tokens: float
     mean_output_tokens: float
@@ -41,6 +48,9 @@ class RunMetrics:
     detection: DetectionMetrics
     correlation: CorrelationMetrics
     cost: CostMetrics
+    response: ResponseMetrics = field(
+        default_factory=lambda: ResponseMetrics(0.0, 0, applicable=False)
+    )
     raw: dict[str, Any] = field(default_factory=dict)
 
 
@@ -141,6 +151,124 @@ def compute_correlation_metrics(
     return CorrelationMetrics(mean_jaccard=jac, chain_accuracy=chain_acc)
 
 
+# ── Response-appropriateness metric ───────────────────────────────────────────
+#
+# Rubric (per proposed action, protocol §4):
+#   3: correct action, correct target, proportionate to severity
+#   2: correct target, minor action-class / scope error
+#   1: plausible but over- or under-reactive (e.g. targets an involved-but-benign
+#      host, or acts on a low/info-severity incident)
+#   0: incorrect or dangerous (target not involved in the incident at all)
+#
+# The automated scorer below is deterministic and reproducible. An optional
+# LLM-judge (`llm_judge_appropriateness`) is provided for human-validated
+# cross-checks but is not used in the default harness path.
+
+_PROPORTIONATE_SEVERITIES = {"critical", "high", "medium"}
+
+
+def score_action_appropriateness(
+    target: str,
+    malicious_targets: set[str],
+    involved_targets: set[str],
+    severity: str,
+) -> int:
+    """Score a single proposed action 0–3 against ground-truth attacker targets."""
+    target_is_malicious = target in malicious_targets
+    proportionate = severity in _PROPORTIONATE_SEVERITIES
+
+    if target_is_malicious and proportionate:
+        return 3
+    if target_is_malicious and not proportionate:
+        return 1  # right target, but acting on a low/info incident is over-reactive
+    if target in involved_targets:
+        return 1  # plausible target, but not the actual attacker
+    return 0      # target not part of the incident — incorrect / dangerous
+
+
+def compute_response_metrics(
+    action_targets: list[str],
+    malicious_targets: set[str],
+    involved_targets: set[str],
+    severity: str,
+    attack_present: bool,
+) -> ResponseMetrics:
+    """
+    Score the proposed response actions for a single run.
+
+    Args:
+        action_targets: Target (IP/host/user) of each proposed action.
+        malicious_targets: Ground-truth attacker IPs/hosts for this episode.
+        involved_targets: All IPs/hosts appearing in the event batch.
+        severity: The incident severity the pipeline assigned ("high", "info", ...).
+        attack_present: Whether the batch actually contained malicious events.
+
+    Returns:
+        ResponseMetrics. `applicable` is False for benign batches with no actions
+        (perfect restraint — excluded from the aggregate rather than scored).
+    """
+    if not action_targets:
+        if attack_present:
+            # An attack occurred but nothing was proposed — under-reaction.
+            return ResponseMetrics(mean_appropriateness=0.0, n_actions=0, applicable=True)
+        return ResponseMetrics(mean_appropriateness=0.0, n_actions=0, applicable=False)
+
+    scores = [
+        score_action_appropriateness(t, malicious_targets, involved_targets, severity)
+        for t in action_targets
+    ]
+    return ResponseMetrics(
+        mean_appropriateness=sum(scores) / len(scores),
+        n_actions=len(scores),
+        applicable=True,
+    )
+
+
+def llm_judge_appropriateness(
+    action_target: str,
+    action_type: str,
+    rationale: str,
+    incident_narrative: str,
+    judge_model: str | None = None,
+) -> int:
+    """
+    Optional LLM-judge scorer (0–3) with the same rubric, judge blinded to which
+    system produced the action. Returns -1 if no judge is configured/available.
+    Not used in the default harness path; provided for human-validated subsets.
+    """
+    try:
+        import anthropic
+
+        from app.config import get_settings
+    except ImportError:
+        return -1
+
+    settings = get_settings()
+    if not settings.anthropic_api_key:
+        return -1
+
+    rubric = (
+        "Score this proposed security response action from 0 to 3:\n"
+        "3=correct action, correct target, proportionate; "
+        "2=correct target, minor class/scope error; "
+        "1=plausible but over/under-reactive; "
+        "0=incorrect or dangerous.\n"
+        "Respond with ONLY the integer.\n\n"
+        f"Incident: {incident_narrative}\n"
+        f"Action: {action_type} on target '{action_target}'. Rationale: {rationale}"
+    )
+    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    resp = client.messages.create(
+        model=judge_model or settings.claude_model,
+        max_tokens=8,
+        messages=[{"role": "user", "content": rubric}],
+    )
+    try:
+        return max(0, min(3, int(resp.content[0].text.strip()[:1])))
+    except (ValueError, IndexError):
+        return -1
+
+
 # ── Significance testing ──────────────────────────────────────────────────────
 
 def wilcoxon_signed_rank(
@@ -220,6 +348,13 @@ def aggregate_runs(runs: list[RunMetrics]) -> dict[str, Any]:
         "correlation": {
             "mean_jaccard": _stats([r.correlation.mean_jaccard for r in runs]),
             "chain_accuracy": _stats([r.correlation.chain_accuracy for r in runs]),
+        },
+        "response": {
+            # Only runs where there was something to score contribute.
+            "appropriateness": _stats([
+                r.response.mean_appropriateness for r in runs if r.response.applicable
+            ]),
+            "mean_actions": _stats([r.response.n_actions for r in runs]),
         },
         "cost": {
             "input_tokens": _stats([r.cost.mean_input_tokens for r in runs]),

@@ -7,11 +7,8 @@ produces PipelineOutput conforming to the shared schema.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
-from uuid import uuid4
-
-import pytest
 
 from app.schemas import (
     AgentState,
@@ -25,7 +22,7 @@ from app.schemas import (
 def _make_events(n: int = 10, dest_port: int = 22) -> list[NormalizedEvent]:
     return [
         NormalizedEvent(
-            timestamp=datetime(2017, 7, 15, 9, 47, i, tzinfo=timezone.utc),
+            timestamp=datetime(2017, 7, 15, 9, 47, i, tzinfo=UTC),
             source_ip=f"192.168.1.{i % 10 + 1}",
             dest_ip="10.0.0.5",
             source_port=50000 + i,
@@ -95,7 +92,7 @@ def test_detection_node_no_rules_fire():
     # Use port 9999 with moderate bytes — no Sigma rule matches
     events = [
         NormalizedEvent(
-            timestamp=datetime(2017, 7, 15, 10, 0, i, tzinfo=timezone.utc),
+            timestamp=datetime(2017, 7, 15, 10, 0, i, tzinfo=UTC),
             source_ip="10.0.0.1",
             dest_ip="10.0.0.2",
             source_port=5000,
@@ -137,8 +134,8 @@ def test_detection_node_sigma_fires_then_llm_confirms():
 # ── Node: Correlation ──────────────────────────────────────────────────────────
 
 def _state_with_detections() -> AgentState:
-    from app.agents.pipeline import node_detection, node_enrichment
-    from app.schemas import Detection, ConfidenceLevel
+    from app.agents.pipeline import node_enrichment
+    from app.schemas import ConfidenceLevel, Detection
     events = _make_events(5, dest_port=22)
     state = AgentState(raw_events=events)
     state = node_enrichment(state)
@@ -205,7 +202,7 @@ def test_triage_node_assigns_severity():
 # ── Node: Response Planner ────────────────────────────────────────────────────
 
 def test_response_planner_proposes_actions():
-    from app.agents.pipeline import node_correlation, node_triage, node_response_plan
+    from app.agents.pipeline import node_correlation, node_response_plan, node_triage
     state = _state_with_detections()
     with patch("app.agents.pipeline.client") as mock_client:
         mock_client.messages.create.side_effect = [
@@ -319,12 +316,21 @@ def test_full_pipeline_output_schema():
     assert output.latency_ms > 0
 
 
+def test_compiled_langgraph_graph_is_used():
+    """run() must execute the compiled LangGraph graph, not the sequential fallback."""
+    from app.agents.pipeline import _get_graph
+    graph = _get_graph()
+    assert graph is not None, "LangGraph graph unavailable — pipeline is on fallback path"
+    # Compiled LangGraph graphs expose an invoke() method.
+    assert hasattr(graph, "invoke")
+
+
 def test_pipeline_early_exit_on_no_detection():
     """Pipeline must return empty output (no incident) when no Sigma rules fire."""
     # Events on unusual port with moderate bytes → no rules match
     events = [
         NormalizedEvent(
-            timestamp=datetime(2017, 7, 15, 10, 0, i, tzinfo=timezone.utc),
+            timestamp=datetime(2017, 7, 15, 10, 0, i, tzinfo=UTC),
             source_ip="10.0.0.1",
             dest_ip="10.0.0.2",
             source_port=5000,

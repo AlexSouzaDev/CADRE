@@ -27,13 +27,16 @@ that routes execution to a real system.
 
 No proposed response action is executed without explicit human approval through
 the web dashboard. The approval gate is implemented as a database-level status
-check, not a runtime flag. A dedicated test proves that unapproved actions never
-reach the executor.
+check, not a runtime flag, and is enforced in two independent code layers
+(`execute_action_by_id` re-reads the persisted status from Postgres;
+`execute_approved` re-checks it immediately before the sandbox call). A dedicated
+test suite proves that unapproved actions never reach the sandbox.
 
 The gate cannot be bypassed by:
 - Setting an environment variable.
 - Passing a config flag.
-- Calling the executor directly (the executor queries approval status itself).
+- Constructing an "approved" action object in memory (the executor re-loads the
+  action by ID from the store of record and ignores caller-supplied status).
 
 ---
 

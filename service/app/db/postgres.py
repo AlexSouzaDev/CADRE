@@ -5,7 +5,6 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
-    Boolean,
     DateTime,
     Float,
     ForeignKey,
@@ -14,7 +13,8 @@ from sqlalchemy import (
     Text,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -46,7 +46,7 @@ class IncidentModel(Base):
     time_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    proposed_actions: Mapped[list["ProposedActionModel"]] = relationship(back_populates="incident")
+    proposed_actions: Mapped[list[ProposedActionModel]] = relationship(back_populates="incident")
 
 
 class ProposedActionModel(Base):
@@ -64,7 +64,7 @@ class ProposedActionModel(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reviewed_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
-    incident: Mapped["IncidentModel"] = relationship(back_populates="proposed_actions")
+    incident: Mapped[IncidentModel] = relationship(back_populates="proposed_actions")
 
 
 class RunLogModel(Base):
@@ -90,3 +90,54 @@ async def create_all() -> None:
 async def get_session() -> AsyncSession:
     async with AsyncSessionLocal() as session:
         yield session
+
+
+# ── Approval store (source of truth for the executor gate) ────────────────────
+
+async def fetch_proposed_action(session: AsyncSession, action_id: UUID):
+    """
+    Load a ProposedAction (schema object) from Postgres by ID, with the status
+    read from the database row. Returns None if the row does not exist.
+
+    This is the query behind the executor's store-layer gate: the status the
+    executor sees is the persisted one, set by the human via the dashboard.
+    """
+    from sqlalchemy import select
+
+    from app.schemas import ActionType, ApprovalStatus, ProposedAction
+
+    row = (
+        await session.execute(
+            select(ProposedActionModel).where(ProposedActionModel.id == action_id)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        return None
+    return ProposedAction(
+        action_id=row.id,
+        incident_id=row.incident_id,
+        action_type=ActionType(row.action_type),
+        target=row.target,
+        rationale=row.rationale,
+        status=ApprovalStatus(row.status),
+    )
+
+
+class PostgresApprovalStore:
+    """
+    Postgres-backed `ApprovalStore` for the executor gate.
+
+    Usage (in an async worker):
+        store = PostgresApprovalStore(session)
+        action = await store.get_action_async(action_id)
+        # then hand to execute_approved(action, run_id)
+
+    The status always comes from the persisted row, so a caller cannot bypass
+    the gate with an in-memory 'approved' object.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get_action_async(self, action_id: UUID):
+        return await fetch_proposed_action(self._session, action_id)

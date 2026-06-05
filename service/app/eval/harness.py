@@ -14,25 +14,22 @@ from __future__ import annotations
 
 import csv
 import json
-import math
 import random
-import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import typer
 
-from app.config import get_settings, CLAUDE_MODEL
+from app.config import CLAUDE_MODEL, get_settings
 from app.eval.metrics import (
     CostMetrics,
-    CorrelationMetrics,
-    DetectionMetrics,
     RunMetrics,
     aggregate_runs,
     cohens_d,
     compute_correlation_metrics,
     compute_detection_metrics,
+    compute_response_metrics,
     wilcoxon_signed_rank,
 )
 from app.schemas import NormalizedEvent, PipelineOutput
@@ -131,12 +128,24 @@ def _score_run(
         estimated_usd_per_1k_events=usd_per_1k,
     )
 
+    # Response appropriateness — scored against ground-truth attacker targets.
+    malicious_targets = {ev.source_ip for ev, lbl in zip(events, labels) if lbl != "benign"}
+    involved_targets = {ev.source_ip for ev in events} | {ev.dest_ip for ev in events}
+    response_metrics = compute_response_metrics(
+        action_targets=[a.target for a in output.proposed_actions],
+        malicious_targets=malicious_targets,
+        involved_targets=involved_targets,
+        severity=output.severity.value if output.severity else "info",
+        attack_present=bool(malicious_targets),
+    )
+
     return RunMetrics(
         seed=seed,
         pipeline=output.pipeline,
         detection=det_metrics,
         correlation=corr_metrics,
         cost=cost_metrics,
+        response=response_metrics,
         raw={
             "n_events": n_events,
             "n_detections": len(output.detections),
@@ -175,8 +184,8 @@ def load_sample(
     seed: int,
 ) -> list[NormalizedEvent]:
     """Load a random sample of N events from a normalized dataset."""
+
     from app.ingestion.normalize import READERS
-    import os
 
     dataset_name = dataset_path.parent.name
     reader_fn = READERS.get(dataset_name)
@@ -203,7 +212,7 @@ def run_eval(
         use_mock: If True, use mock pipelines (for testing the harness itself).
     """
     clean_events, labels = _strip_labels(events)
-    run_id_base = f"eval-seed{seed}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')}"
+    run_id_base = f"eval-seed{seed}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}"
 
     if use_mock:
         monolith_output = _mock_pipeline_output("monolith", clean_events)
@@ -222,8 +231,13 @@ def run_eval(
 
 def _mock_pipeline_output(pipeline: str, events: list[NormalizedEvent]) -> PipelineOutput:
     """Return a deterministic mock output for harness testing."""
-    from app.schemas import Detection, Incident, ProposedAction, Severity, ConfidenceLevel, ActionType
-    from datetime import timezone
+
+    from app.schemas import (
+        ConfidenceLevel,
+        Detection,
+        Incident,
+        Severity,
+    )
 
     ts_list = [ev.timestamp for ev in events]
     dets = [Detection(
@@ -298,6 +312,9 @@ def run_full_eval(
         ("f1", [r.detection.f1 for r in mono_runs], [r.detection.f1 for r in multi_runs]),
         ("jaccard", [r.correlation.mean_jaccard for r in mono_runs],
          [r.correlation.mean_jaccard for r in multi_runs]),
+        ("response_appropriateness",
+         [r.response.mean_appropriateness for r in mono_runs],
+         [r.response.mean_appropriateness for r in multi_runs]),
         ("latency_ms", [r.cost.mean_latency_ms for r in mono_runs],
          [r.cost.mean_latency_ms for r in multi_runs]),
     ]:
@@ -307,8 +324,9 @@ def run_full_eval(
             sig[metric_name] = {"wilcoxon_stat": stat, "p_value": p, "cohens_d": d}
 
     return {
-        "run_timestamp": datetime.now(timezone.utc).isoformat(),
+        "run_timestamp": datetime.now(UTC).isoformat(),
         "model": CLAUDE_MODEL,
+        "mode": "mock" if use_mock else "real",
         "n_seeds": n_seeds,
         "events_per_seed": events_per_seed,
         "monolith": mono_agg,
@@ -322,6 +340,7 @@ def run_full_eval(
                     "precision": r.detection.precision,
                     "recall": r.detection.recall,
                     "jaccard": r.correlation.mean_jaccard,
+                    "appropriateness": r.response.mean_appropriateness,
                     "latency_ms": r.cost.mean_latency_ms,
                     "input_tokens": r.cost.mean_input_tokens,
                 }
@@ -334,6 +353,7 @@ def run_full_eval(
                     "precision": r.detection.precision,
                     "recall": r.detection.recall,
                     "jaccard": r.correlation.mean_jaccard,
+                    "appropriateness": r.response.mean_appropriateness,
                     "latency_ms": r.cost.mean_latency_ms,
                     "input_tokens": r.cost.mean_input_tokens,
                 }
@@ -347,7 +367,7 @@ def _synthetic_events(n: int, seed: int) -> list[NormalizedEvent]:
     """Generate synthetic events for harness testing (no real dataset needed)."""
     rng = random.Random(seed)
     events = []
-    base_ts = datetime(2017, 7, 15, 9, 0, 0, tzinfo=timezone.utc)
+    base_ts = datetime(2017, 7, 15, 9, 0, 0, tzinfo=UTC)
     attack_start = int(n * 0.3)
     attack_end = int(n * 0.7)
 
@@ -374,7 +394,7 @@ def _synthetic_events(n: int, seed: int) -> list[NormalizedEvent]:
 def save_results(results: dict[str, Any]) -> tuple[Path, Path]:
     """Save results to JSON + CSV. Returns (json_path, csv_path)."""
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
 
     json_path = RESULTS_DIR / f"results_{ts}.json"
     with open(json_path, "w") as f:
@@ -391,6 +411,7 @@ def save_results(results: dict[str, Any]) -> tuple[Path, Path]:
                 "precision": run["precision"],
                 "recall": run["recall"],
                 "jaccard": run["jaccard"],
+                "appropriateness": run["appropriateness"],
                 "latency_ms": run["latency_ms"],
                 "input_tokens": run["input_tokens"],
             })
@@ -468,6 +489,7 @@ def _print_summary_table(results: dict[str, Any]) -> None:
         ("ROC-AUC",               _fmt(m, "detection", "roc_auc"),   _fmt(a, "detection", "roc_auc")),
         ("Incident Jaccard",      _fmt(m, "correlation", "mean_jaccard"), _fmt(a, "correlation", "mean_jaccard")),
         ("Chain Accuracy",        _fmt(m, "correlation", "chain_accuracy"), _fmt(a, "correlation", "chain_accuracy")),
+        ("Response Approp. (0-3)", _fmt(m, "response", "appropriateness"), _fmt(a, "response", "appropriateness")),
         ("Latency (ms)",          _fmt(m, "cost", "latency_ms"),     _fmt(a, "cost", "latency_ms")),
         ("Input Tokens",          _fmt(m, "cost", "input_tokens"),   _fmt(a, "cost", "input_tokens")),
         ("USD/1k Events",         _fmt(m, "cost", "usd_per_1k"),     _fmt(a, "cost", "usd_per_1k")),

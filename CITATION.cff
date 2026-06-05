@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use this software or its results, please cite it as below."
+title: "CADRE: Multi-Agent Decomposition for SIEM Threat Detection and Response Automation"
+authors:
+  - family-names: DeSouza
+    given-names: Alexandre
+repository-code: "https://github.com/alexsouzadev/CADRE"
+license: MIT
+keywords:
+  - SIEM
+  - intrusion detection
+  - large language models
+  - multi-agent systems
+  - incident response
+abstract: >-
+  A controlled comparison of a monolithic single-agent LLM baseline against a
+  multi-agent LangGraph pipeline for SIEM threat detection, incident
+  correlation, and sandboxed response automation, evaluated with paired
+  Wilcoxon signed-rank tests over CIC-IDS2017 and UNSW-NB15.

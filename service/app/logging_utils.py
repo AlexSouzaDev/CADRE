@@ -5,8 +5,7 @@ import hashlib
 import json
 import logging
 import os
-import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -44,7 +43,7 @@ def log_llm_call(
     record = {
         "run_id": str(run_id),
         "agent_name": agent_name,
-        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "timestamp_utc": datetime.now(UTC).isoformat(),
         "model": model,
         "prompt_tokens": input_tokens,
         "completion_tokens": output_tokens,
@@ -63,7 +62,7 @@ def log_event(run_id: str | UUID, event_type: str, data: dict[str, Any]) -> None
     record = {
         "run_id": str(run_id),
         "event_type": event_type,
-        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "timestamp_utc": datetime.now(UTC).isoformat(),
         **data,
     }
     _write_log("events", record)

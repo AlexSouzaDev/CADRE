@@ -14,17 +14,14 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime, timezone
 from uuid import uuid4
 
 import anthropic
 
 from app.config import get_settings
-from app.logging_utils import log_llm_call, log_event
+from app.logging_utils import log_event, log_llm_call
 from app.schemas import (
     ActionType,
-    AgentState,
-    ApprovalStatus,
     ConfidenceLevel,
     Detection,
     Incident,
@@ -121,8 +118,6 @@ def _parse_output(
             detections=[],
             narrative="[parse error — no output produced]",
         )
-
-    event_map = {str(ev.event_id): ev for ev in events}
 
     detections: list[Detection] = []
     for d in data.get("detections", []):

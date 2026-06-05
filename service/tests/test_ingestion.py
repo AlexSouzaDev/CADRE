@@ -1,17 +1,11 @@
 """Unit tests for ingestion normalization (no network, no DB required)."""
 from __future__ import annotations
 
-import csv
-import io
 import tempfile
-from datetime import timezone
 from pathlib import Path
 
-import pytest
-
-from app.ingestion.normalize import read_cicids2017, read_unsw_nb15, read_hdfs
+from app.ingestion.normalize import read_cicids2017, read_hdfs, read_unsw_nb15
 from app.schemas import NormalizedEvent
-
 
 # ── CIC-IDS2017 ───────────────────────────────────────────────────────────────
 

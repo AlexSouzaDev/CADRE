@@ -41,8 +41,8 @@ async def state() -> dict:
 @app.post("/reset")
 async def reset() -> dict:
     """Reset sandbox to initial state (for test isolation)."""
-    from app.sandbox.models import SandboxNetwork
     import app.sandbox.models as m
+    from app.sandbox.models import SandboxNetwork
     m._network = SandboxNetwork()
     return {"reset": True}
 

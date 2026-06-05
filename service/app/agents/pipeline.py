@@ -18,18 +18,17 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
 import anthropic
 
 from app.config import get_settings
-from app.logging_utils import log_llm_call, log_event
+from app.logging_utils import log_event, log_llm_call
 from app.schemas import (
     ActionType,
     AgentState,
-    ApprovalStatus,
     ConfidenceLevel,
     Detection,
     Enrichment,
@@ -158,16 +157,20 @@ def _asset_criticality(ip: str, port: int | None) -> str:
 
 def node_enrichment(state: AgentState) -> AgentState:
     """
-    Enrich each event with GeoIP, asset criticality, and baseline deviation.
+    Enrich each event with GeoIP, asset criticality, and an ML baseline-deviation
+    (Isolation Forest anomaly score over the batch).
     pgvector similar-event retrieval is stubbed (requires DB connection).
     """
+    from app.ml.anomaly import score_events
+
+    scores = score_events(state.raw_events)
     enrichments = []
     for ev in state.raw_events:
         enrichments.append(Enrichment(
             event_id=ev.event_id,
             geo_country=_geo_country_mock(ev.source_ip),
             asset_criticality=_asset_criticality(ev.dest_ip, ev.dest_port),
-            baseline_deviation=None,   # populated by ML service in production
+            baseline_deviation=scores.get(str(ev.event_id)),
             similar_event_ids=[],
             ioc_matches=[],
         ))
@@ -220,6 +223,16 @@ SIGMA_RULES: list[dict[str, Any]] = [
     },
 ]
 
+# Pseudo-rule for ML-raised candidates (no static signature; flagged by the
+# Isolation Forest anomaly score). The LLM confirmation step classifies these.
+ML_ANOMALY_RULE: dict[str, Any] = {
+    "id": "ml-anomaly",
+    "name": "ML Anomaly (Isolation Forest)",
+    "attack_class": "anomaly",
+    "mitre_tactic": None,
+    "mitre_technique": None,
+}
+
 DETECTION_SYSTEM = """\
 You are a security analyst. You will receive a list of network events that have already
 been flagged as potentially suspicious by rule-based detectors. Your job is to:
@@ -252,9 +265,17 @@ def node_detection(state: AgentState) -> AgentState:
 
     enrichment_map = {str(e.event_id): e for e in state.enrichments}
 
+    # ML anomaly scores from enrichment (Isolation Forest baseline deviation).
+    ml_scores: dict[str, float] = {
+        str(e.event_id): e.baseline_deviation
+        for e in state.enrichments
+        if e.baseline_deviation is not None
+    }
+
     # Sigma rule matching — group by rule, collect matching event IDs
     candidates: dict[str, list[str]] = {}   # rule_id → [event_id]
     rule_map: dict[str, dict] = {r["id"]: r for r in SIGMA_RULES}
+    rule_map[ML_ANOMALY_RULE["id"]] = ML_ANOMALY_RULE
 
     for ev in state.raw_events:
         for rule in SIGMA_RULES:
@@ -264,6 +285,17 @@ def node_detection(state: AgentState) -> AgentState:
                     candidates.setdefault(rule_id, []).append(str(ev.event_id))
             except Exception:
                 pass
+
+    # ML-raised candidates: anomalous events the Sigma rules did not catch.
+    from app.ml.anomaly import ml_candidate_event_ids
+
+    already_flagged = {eid for ids in candidates.values() for eid in ids}
+    ml_ids = [
+        eid for eid in ml_candidate_event_ids(ml_scores, len(state.raw_events))
+        if eid not in already_flagged
+    ]
+    if ml_ids:
+        candidates[ML_ANOMALY_RULE["id"]] = ml_ids
 
     if not candidates:
         # No rule fired → early exit (supervisor will skip remaining nodes)
@@ -306,12 +338,15 @@ def node_detection(state: AgentState) -> AgentState:
     for c in confirmed:
         rule_id = c.get("sigma_rule_id", "")
         rule = rule_map.get(rule_id, {})
+        event_ids = c.get("event_ids", candidates.get(rule_id, []))
+        member_scores = [ml_scores[str(eid)] for eid in event_ids if str(eid) in ml_scores]
         det = Detection(
-            event_ids=c.get("event_ids", candidates.get(rule_id, [])),
+            event_ids=event_ids,
             attack_class=rule.get("attack_class", "unknown"),
             mitre_tactic=rule.get("mitre_tactic"),
             mitre_technique=rule.get("mitre_technique"),
             confidence=ConfidenceLevel(c.get("confidence", "low")),
+            ml_score=(sum(member_scores) / len(member_scores)) if member_scores else None,
             sigma_rule_id=rule_id,
             llm_reasoning=c.get("reasoning"),
         )
@@ -521,7 +556,7 @@ def _should_continue(state: AgentState) -> str:
 def build_graph():
     """Build and compile the LangGraph supervisor graph."""
     try:
-        from langgraph.graph import StateGraph, END
+        from langgraph.graph import END, StateGraph
     except ImportError as e:
         raise ImportError(
             "langgraph not installed. Run: pip install langgraph"
@@ -529,8 +564,7 @@ def build_graph():
 
     # LangGraph requires a dict-based state or TypedDict; we adapt our Pydantic model.
     # We pass state as a plain dict and convert at boundaries.
-    from typing import TypedDict, Annotated
-    import operator
+    from typing import TypedDict
 
     class GraphState(TypedDict):
         _state: AgentState
@@ -566,6 +600,46 @@ def build_graph():
     return graph.compile()
 
 
+# Compiled graph is built once and reused. None until first use; falls back to
+# sequential node execution if LangGraph is unavailable.
+_COMPILED_GRAPH = None
+_GRAPH_AVAILABLE: bool | None = None
+
+
+def _get_graph():
+    """Return the compiled LangGraph graph, or None if LangGraph is unavailable."""
+    global _COMPILED_GRAPH, _GRAPH_AVAILABLE
+    if _GRAPH_AVAILABLE is None:
+        try:
+            _COMPILED_GRAPH = build_graph()
+            _GRAPH_AVAILABLE = True
+        except ImportError:
+            _COMPILED_GRAPH = None
+            _GRAPH_AVAILABLE = False
+    return _COMPILED_GRAPH
+
+
+def _run_state(state: AgentState) -> AgentState:
+    """
+    Execute the pipeline over the given state via the compiled LangGraph graph.
+    Falls back to equivalent sequential node execution if LangGraph is missing.
+    """
+    graph = _get_graph()
+    if graph is not None:
+        final = graph.invoke({"_state": state})
+        return final["_state"]
+
+    # Fallback: same node order and early-exit semantics as the graph.
+    state = node_ingestion(state)
+    state = node_enrichment(state)
+    state = node_detection(state)
+    if state.detections:
+        state = node_correlation(state)
+        state = node_triage(state)
+        state = node_response_plan(state)
+    return state
+
+
 # ── Public API ────────────────────────────────────────────────────────────────
 
 def run(events: list[NormalizedEvent], run_id: str | None = None) -> PipelineOutput:
@@ -585,14 +659,10 @@ def run(events: list[NormalizedEvent], run_id: str | None = None) -> PipelineOut
     t0 = time.perf_counter()
     state = AgentState(run_id=run_id, raw_events=events)
 
-    # Run nodes sequentially (graph execution)
-    state = node_ingestion(state)
-    state = node_enrichment(state)
-    state = node_detection(state)
-    if state.detections:
-        state = node_correlation(state)
-        state = node_triage(state)
-        state = node_response_plan(state)
+    # Execute via the compiled LangGraph supervisor graph (sequential fallback
+    # if LangGraph is unavailable). Early-exit on no detections is a conditional
+    # edge inside the graph.
+    state = _run_state(state)
 
     total_latency_ms = (time.perf_counter() - t0) * 1000
 

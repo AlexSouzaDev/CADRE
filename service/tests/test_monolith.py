@@ -7,19 +7,16 @@ Verifies output conforms to the shared PipelineOutput schema.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
-from uuid import uuid4
 
-import pytest
-
-from app.schemas import NormalizedEvent, PipelineOutput, Severity, ConfidenceLevel
+from app.schemas import ConfidenceLevel, NormalizedEvent, PipelineOutput, Severity
 
 
 def _make_events(n: int = 5) -> list[NormalizedEvent]:
     return [
         NormalizedEvent(
-            timestamp=datetime(2017, 7, 15, 9, 47, i, tzinfo=timezone.utc),
+            timestamp=datetime(2017, 7, 15, 9, 47, i, tzinfo=UTC),
             source_ip=f"192.168.1.{i}",
             dest_ip="10.0.0.1",
             source_port=50000 + i,

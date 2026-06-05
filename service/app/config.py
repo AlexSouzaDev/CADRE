@@ -1,8 +1,7 @@
 """Central configuration. All secrets from env; model version pinned here."""
-import os
 from functools import lru_cache
-from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # ── Model pin ────────────────────────────────────────────────────────────────
 # Change this ONE constant to update the model across the entire service.
